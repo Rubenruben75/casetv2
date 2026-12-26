@@ -1,0 +1,128 @@
+name: Construir CASET AI 3.1 para Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Extraer, probar y compilar CASET AI 3.1
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      PYTHONUTF8: "1"
+      PYTHONUNBUFFERED: "1"
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Comprobar y extraer el ZIP del proyecto
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:GITHUB_WORKSPACE "CASET_AI_3.1_LOCAL_LLM.zip"
+          if (!(Test-Path $archive -PathType Leaf)) {
+            throw "No se encuentra CASET_AI_3.1_LOCAL_LLM.zip en la raíz del repositorio."
+          }
+
+          $project = Join-Path $env:GITHUB_WORKSPACE "project"
+          if (Test-Path $project) {
+            Remove-Item $project -Recurse -Force
+          }
+          New-Item -ItemType Directory -Path $project | Out-Null
+          Expand-Archive -LiteralPath $archive -DestinationPath $project -Force
+
+          $required = @(
+            "main.py",
+            "requirements.txt",
+            "requirements-dev.txt",
+            "caset/server.py",
+            "web/index.html"
+          )
+          foreach ($file in $required) {
+            $fullPath = Join-Path $project $file
+            if (!(Test-Path $fullPath -PathType Leaf)) {
+              throw "Falta el archivo dentro del ZIP: $file"
+            }
+          }
+          Write-Host "ZIP extraído y estructura comprobada."
+
+      - name: Instalar Python 3.11 x64
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: "x64"
+          cache: pip
+          cache-dependency-path: project/requirements-dev.txt
+
+      - name: Instalar dependencias
+        working-directory: project
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install -r requirements-dev.txt
+
+      - name: Comprobar sintaxis Python
+        working-directory: project
+        run: python -m compileall -q main.py caset training tests
+
+      - name: Ejecutar pruebas
+        working-directory: project
+        run: python -m pytest -q
+
+      - name: Compilar CASET AI
+        working-directory: project
+        shell: pwsh
+        run: |
+          if (Test-Path "build") {
+            Remove-Item "build" -Recurse -Force
+          }
+          if (Test-Path "dist") {
+            Remove-Item "dist" -Recurse -Force
+          }
+          Get-ChildItem -Path . -Filter "*.spec" -File |
+            Remove-Item -Force
+
+          python -m PyInstaller --clean --noconfirm --onedir --name CASET_AI --add-data "web;web" --collect-all cv2 --collect-all torch --hidden-import torch --hidden-import cv2 main.py
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "PyInstaller terminó con error."
+          }
+
+      - name: Verificar ejecutable e interfaz
+        working-directory: project
+        shell: pwsh
+        run: |
+          if (!(Test-Path "dist/CASET_AI/CASET_AI.exe" -PathType Leaf)) {
+            throw "No se ha generado CASET_AI.exe"
+          }
+
+          $webCandidates = @(
+            "dist/CASET_AI/_internal/web/index.html",
+            "dist/CASET_AI/web/index.html"
+          )
+          $webFound = $false
+          foreach ($candidate in $webCandidates) {
+            if (Test-Path $candidate -PathType Leaf) {
+              $webFound = $true
+              break
+            }
+          }
+          if (!$webFound) {
+            throw "No se ha incluido web/index.html en la compilación."
+          }
+          Write-Host "Ejecutable e interfaz verificados."
+
+      - name: Publicar CASET AI para Windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: CASET-AI-WINDOWS-3.1
+          path: project/dist/CASET_AI/
+          if-no-files-found: error
+          retention-days: 14
