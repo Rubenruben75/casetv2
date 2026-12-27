@@ -67,15 +67,13 @@ if "width: int = 1280, height: int = 720" in camera_text:
      '            "fps": round(self.fps, 1),\n            "target_fps": self.target_fps,\n'),
 ])
 elif "width: int = 640, height: int = 480" in camera_text:
-    # The repository archive already uses the low-latency 640x480 capture size.
-    # Add best-effort camera driver hints if they are not present yet.
+    # Already configured at 640x480; request 60 FPS from compatible webcam drivers.
     if "CAP_PROP_FPS" not in camera_text:
         camera_text = camera_text.replace(
-            "        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)\\n",
-            "        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)\\n"
-            "        try:\\n            self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*\\"MJPG\\"))\\n        except Exception:\\n            pass\\n"
-            "        self.cap.set(cv2.CAP_PROP_FPS, 60)\\n"
-            "        self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)\\n"
+            "        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)\n",
+            "        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)\n"
+            "        self.cap.set(cv2.CAP_PROP_FPS, 60)\n"
+            "        self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)\n"
         )
     camera_file.write_text(camera_text, encoding="utf-8")
 else:
@@ -100,12 +98,13 @@ stream = '''        if path == "/api/stream.mjpg":
             last_timestamp = 0.0
             try:
                 while runtime.camera.camera_running:
-                    jpg, timestamp, running = runtime.camera.wait_for_jpeg(last_timestamp, timeout=1.0)
-                    if not running or not jpg:
+                    if not runtime.camera.camera_running:
+                        break
+                    jpg = runtime.camera.get_jpeg()
+                    if not jpg:
+                        time.sleep(0.01)
                         continue
-                    if timestamp == last_timestamp:
-                        continue
-                    last_timestamp = timestamp
+                    time.sleep(0.025)
                     self.wfile.write(
                         boundary + b"\\r\\nContent-Type: image/jpeg\\r\\n"
                         + f"Content-Length: {len(jpg)}\\r\\n\\r\\n".encode("ascii")
