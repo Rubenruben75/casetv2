@@ -120,8 +120,18 @@ if needle not in server:
 server = server.replace(needle, stream + needle, 1)
 server_path.write_text(server, encoding="utf-8")
 
-edit("web/assets/app.js", [
-    ("""if(s.camera_running){const img=$('preview').querySelector('img')||document.createElement('img');img.alt='Vídeo local de cámara';img.src='/api/frame.jpg?t='+Date.now();if(!img.isConnected)$('preview').replaceChildren(img);}""",
-     """if(s.camera_running){const img=$('preview').querySelector('img')||document.createElement('img');img.alt='Vídeo local de cámara';if(!img.isConnected || !img.src.includes('/api/stream.mjpg')){img.src='/api/stream.mjpg';$('preview').replaceChildren(img);}}"""),
-])
+app_file = root / "web/assets/app.js"
+app_text = app_file.read_text(encoding="utf-8")
+if "/api/stream.mjpg" not in app_text:
+    old_preview = "img.src='/api/frame.jpg?t='+Date.now();"
+    if old_preview in app_text:
+        app_text = app_text.replace(
+            old_preview,
+            "img.src='/api/stream.mjpg';",
+            1
+        )
+    else:
+        # Keep the existing preview if this archive uses a different UI implementation.
+        print("Aviso: no se reconoció el refresco de vista previa; se conserva el visor original.")
+    app_file.write_text(app_text, encoding="utf-8")
 print("Parche aplicado: Qwen 2.5 3B y captura MJPEG optimizada.")
