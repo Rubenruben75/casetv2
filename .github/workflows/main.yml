@@ -60,6 +60,25 @@ jobs:
           Write-Host "Carpeta fuente: $source"
           "CASET_ENTRY=$($entry.Name)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
+      - name: Corregir cálculo de FPS para marcas de tiempo iguales
+        working-directory: project
+        shell: pwsh
+        run: |
+          $file = "caset/vision/pipeline.py"
+          if (!(Test-Path $file)) { throw "No se encuentra $file" }
+          $source = Get-Content $file -Raw
+          $old = '        return (len(recent) - 1) / (recent[-1] - recent[0]) if len(recent) > 1 else 0.0'
+          $new = "        span = (recent[-1] - recent[0]) if len(recent) > 1 else 0.0`n        return (len(recent) - 1) / span if span > 1e-9 else 0.0"
+          if ($source.Contains($old)) {
+            $source = $source.Replace($old, $new)
+            Set-Content -Path $file -Value $source -Encoding utf8
+            Write-Host "Cálculo de FPS protegido contra división por cero."
+          } elseif ($source.Contains('span > 1e-9')) {
+            Write-Host "La corrección de FPS ya estaba aplicada."
+          } else {
+            throw "No se reconoce la implementación actual de processing_fps; se detiene para evitar una modificación incorrecta."
+          }
+
       - name: Instalar Python 3.11 x64
         uses: actions/setup-python@v5
         with:
