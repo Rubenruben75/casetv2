@@ -42,8 +42,8 @@ edit("caset/vision/camera.py", [
      '                    faces = tuple((int(x*sx), int(y*sy), int(w*sx), int(h*sy)) for x,y,w,h in found)\n'
      '                    self._cached_faces = faces\n'),
     ('cv2.IMWRITE_JPEG_QUALITY, 78', 'cv2.IMWRITE_JPEG_QUALITY, 65'),
-    ('                    self.fps = fps\n',
-     '                    self.fps = fps\n                    self._last_frame_time = time.monotonic()\n'),
+    ('            else:\n                fps = self.fps\n            encoded_ok, encoded = cv2.imencode(',
+     '            else:\n                fps = self.fps\n            self._last_frame_time = time.monotonic()\n            encoded_ok, encoded = cv2.imencode('),
     ('    def get_jpeg(self):\n        with self.lock: return self.jpeg\n',
      '    def get_jpeg(self):\n        with self.lock: return self.jpeg\n\n'
      '    def wait_for_jpeg(self, previous_timestamp: float, timeout: float = 1.0):\n'
