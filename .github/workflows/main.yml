@@ -30,15 +30,10 @@ jobs:
           if (!(Test-Path $outer -PathType Leaf)) {
             throw "No se encuentra CASET_AI_3.1_LOCAL_LLM.zip.zip en la raíz."
           }
-          $unpack = Join-Path $env:GITHUB_WORKSPACE "unpacked"
           $project = Join-Path $env:GITHUB_WORKSPACE "project"
-          if (Test-Path $unpack) { Remove-Item $unpack -Recurse -Force }
           if (Test-Path $project) { Remove-Item $project -Recurse -Force }
-          New-Item -ItemType Directory -Path $unpack, $project | Out-Null
-          Expand-Archive -LiteralPath $outer -DestinationPath $unpack -Force
-          $inner = Get-ChildItem $unpack -Filter "*.zip" -File -Recurse | Select-Object -First 1
-          if (!$inner) { throw "El ZIP exterior no contiene el ZIP del proyecto." }
-          Expand-Archive -LiteralPath $inner.FullName -DestinationPath $project -Force
+          New-Item -ItemType Directory -Path $project | Out-Null
+          Expand-Archive -LiteralPath $outer -DestinationPath $project -Force
 
           $required = @("main.py", "requirements.txt", "requirements-dev.txt", "caset/server.py", "web/index.html")
           foreach ($file in $required) {
