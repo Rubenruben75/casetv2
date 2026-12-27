@@ -12,9 +12,13 @@ def edit(rel, replacements):
         text = text.replace(old, new, 1)
     path.write_text(text, encoding="utf-8")
 
-edit("caset/ai/local_model.py", [
-    ('DEFAULT_MODEL = "qwen3.5:0.8b"', 'DEFAULT_MODEL = "qwen2.5:3b"'),
-])
+model_path = root / "caset/ai/local_model.py"
+model_text = model_path.read_text(encoding="utf-8")
+if 'DEFAULT_MODEL = "qwen3.5:0.8b"' in model_text:
+    model_text = model_text.replace('DEFAULT_MODEL = "qwen3.5:0.8b"', 'DEFAULT_MODEL = "qwen2.5:3b"', 1)
+elif 'DEFAULT_MODEL = "qwen2.5:3b"' not in model_text:
+    raise SystemExit("No se reconoce la configuración del modelo Ollama.")
+model_path.write_text(model_text, encoding="utf-8")
 
 edit("caset/vision/camera.py", [
     ('def __init__(self, camera_index: int = 0, width: int = 1280, height: int = 720):',
