@@ -45,7 +45,10 @@ jobs:
           }
           if (!$entry) { throw "No se encuentra main.py ni app.py dentro del ZIP. Revisa la estructura del proyecto." }
           $source = $entry.Directory.FullName
-          Copy-Item (Join-Path $source "*") $project -Recurse -Force
+          New-Item -ItemType Directory -Path $project -Force | Out-Null
+          Get-ChildItem -LiteralPath $source -Force | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination $project -Recurse -Force
+          }
           if (!(Test-Path (Join-Path $project "requirements.txt") -PathType Leaf)) {
             $req = Get-ChildItem $unpack -Filter "requirements.txt" -File -Recurse | Select-Object -First 1
             if ($req) { Copy-Item $req.FullName (Join-Path $project "requirements.txt") -Force }
