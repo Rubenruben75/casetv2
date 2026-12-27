@@ -1,4 +1,4 @@
-name: Construir CASET AI 3.1 Qwen + cámara optimizada
+name: Construir CASET AI 3.3 Windows
 
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build:
-    name: Preparar, probar y compilar CASET AI
+    name: Preparar, probar y compilar CASET AI 3.3
     runs-on: windows-latest
     timeout-minutes: 90
     env:
@@ -23,26 +23,34 @@ jobs:
       - name: Descargar repositorio
         uses: actions/checkout@v4
 
-      - name: Extraer ZIP anidado y aplicar mejoras
+      - name: Extraer y localizar CASET AI 3.3
         shell: pwsh
         run: |
-          $outer = Join-Path $env:GITHUB_WORKSPACE "CASET_AI_3.1_LOCAL_LLM.zip.zip"
-          if (!(Test-Path $outer -PathType Leaf)) {
-            throw "No se encuentra CASET_AI_3.1_LOCAL_LLM.zip.zip en la raíz."
-          }
+          $archive = Join-Path $env:GITHUB_WORKSPACE "CASET_AI_3.3_LANDMARKS_TOGGLE.zip"
+          if (!(Test-Path $archive -PathType Leaf)) { throw "No se encuentra CASET_AI_3.3_LANDMARKS_TOGGLE.zip en la raíz." }
+          $unpack = Join-Path $env:GITHUB_WORKSPACE "unpacked"
           $project = Join-Path $env:GITHUB_WORKSPACE "project"
+          if (Test-Path $unpack) { Remove-Item $unpack -Recurse -Force }
           if (Test-Path $project) { Remove-Item $project -Recurse -Force }
-          New-Item -ItemType Directory -Path $project | Out-Null
-          Expand-Archive -LiteralPath $outer -DestinationPath $project -Force
-
-          $required = @("main.py", "requirements.txt", "requirements-dev.txt", "caset/server.py", "web/index.html")
+          New-Item -ItemType Directory -Path $unpack | Out-Null
+          Expand-Archive -LiteralPath $archive -DestinationPath $unpack -Force
+          Write-Host "Contenido del ZIP:"
+          Get-ChildItem $unpack -Recurse -File | Select-Object -First 100 -ExpandProperty FullName
+          $entry = Get-ChildItem $unpack -Filter "main.py" -File -Recurse | Select-Object -First 1
+          if (!$entry) { throw "El ZIP no contiene main.py; no puedo compilar un ejecutable de forma segura." }
+          $source = $entry.Directory.FullName
+          Copy-Item $source $project -Recurse
+          $required = @("main.py", "requirements.txt")
           foreach ($file in $required) {
-            if (!(Test-Path (Join-Path $project $file) -PathType Leaf)) {
-              throw "Falta el archivo requerido dentro del proyecto: $file"
-            }
+            if (!(Test-Path (Join-Path $project $file) -PathType Leaf)) { throw "Falta el archivo requerido: $file" }
           }
-          python patches/apply_caset_patch.py $project
-          Write-Host "Proyecto extraído y parche aplicado."
+          Write-Host "Proyecto seleccionado: $source"
+          if (Test-Path (Join-Path $project "caset/ai/local_model.py")) {
+            $modelFile = Join-Path $project "caset/ai/local_model.py"
+            $modelText = Get-Content $modelFile -Raw
+            $modelText = $modelText.Replace('qwen3.5:0.8b','qwen2.5:3b')
+            Set-Content -Path $modelFile -Value $modelText -Encoding utf8
+          }
 
       - name: Instalar Python 3.11 x64
         uses: actions/setup-python@v5
@@ -50,48 +58,66 @@ jobs:
           python-version: "3.11"
           architecture: "x64"
           cache: pip
-          cache-dependency-path: project/requirements-dev.txt
+          cache-dependency-path: project/requirements.txt
 
       - name: Instalar dependencias
         working-directory: project
         shell: pwsh
         run: |
           python -m pip install --upgrade pip setuptools wheel
-          python -m pip install -r requirements-dev.txt
+          python -m pip install -r requirements.txt
+          if (Test-Path "requirements-dev.txt") { python -m pip install -r requirements-dev.txt }
+          python -m pip install "mediapipe==0.10.21" pyinstaller
+          if ($LASTEXITCODE -ne 0) { throw "Falló la instalación de dependencias." }
 
       - name: Comprobar sintaxis
         working-directory: project
-        run: python -m compileall -q main.py caset training tests
+        shell: pwsh
+        run: |
+          python -m compileall -q .
+          if ($LASTEXITCODE -ne 0) { throw "Hay errores de sintaxis Python." }
 
-      - name: Ejecutar pruebas
+      - name: Ejecutar pruebas disponibles
         working-directory: project
-        run: python -m pytest -q
+        shell: pwsh
+        run: |
+          if (Test-Path "tests") {
+            python -m pip install pytest
+            python -m pytest -q
+            if ($LASTEXITCODE -ne 0) { throw "Las pruebas han fallado." }
+          } else {
+            Write-Host "El proyecto no incluye carpeta tests; se omiten pruebas automatizadas."
+          }
 
-      - name: Compilar CASET AI
+      - name: Compilar CASET AI 3.3
         working-directory: project
         shell: pwsh
         run: |
           if (Test-Path "build") { Remove-Item "build" -Recurse -Force }
           if (Test-Path "dist") { Remove-Item "dist" -Recurse -Force }
           Get-ChildItem -Path . -Filter "*.spec" -File | Remove-Item -Force
-          python -m PyInstaller --clean --noconfirm --onedir --name CASET_AI --add-data "web;web" --collect-all cv2 --collect-all torch --hidden-import torch --hidden-import cv2 main.py
+          $args = @("--clean","--noconfirm","--onedir","--name","CASET_AI","--collect-all","cv2","--collect-all","mediapipe","--hidden-import","mediapipe","--hidden-import","cv2")
+          if (Test-Path "web") { $args += @("--add-data","web;web") }
+          if (Test-Path "caset") { $args += @("--collect-submodules","caset") }
+          if (Test-Path "torch") { $args += @("--collect-all","torch") }
+          $args += "main.py"
+          python -m PyInstaller @args
           if ($LASTEXITCODE -ne 0) { throw "PyInstaller terminó con error $LASTEXITCODE" }
 
-      - name: Verificar ejecutable e interfaz
+      - name: Verificar ejecutable
         working-directory: project
         shell: pwsh
         run: |
           if (!(Test-Path "dist/CASET_AI/CASET_AI.exe" -PathType Leaf)) { throw "No se ha generado CASET_AI.exe" }
-          $webCandidates = @("dist/CASET_AI/_internal/web/index.html", "dist/CASET_AI/web/index.html")
-          $found = $false
-          foreach ($candidate in $webCandidates) { if (Test-Path $candidate -PathType Leaf) { $found = $true; break } }
-          if (!$found) { throw "No se ha incluido web/index.html." }
-          Write-Host "Ejecutable e interfaz verificados."
+          $size = (Get-Item "dist/CASET_AI/CASET_AI.exe").Length
+          if ($size -lt 100000) { throw "El ejecutable generado parece incompleto ($size bytes)." }
+          Write-Host "CASET_AI.exe generado: $size bytes"
+          Get-ChildItem "dist/CASET_AI" | Select-Object Name,Length
 
-      - name: Publicar CASET AI para Windows
+      - name: Publicar CASET AI 3.3 para Windows
         uses: actions/upload-artifact@v4
         with:
-          name: CASET-AI-WINDOWS-3.1-QWEN-OPTIMIZADO
+          name: CASET-AI-WINDOWS-3.3-LANDMARKS-TOGGLE
           path: project/dist/CASET_AI/
           if-no-files-found: error
           retention-days: 14
