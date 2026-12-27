@@ -20,7 +20,10 @@ elif 'DEFAULT_MODEL = "qwen2.5:3b"' not in model_text:
     raise SystemExit("No se reconoce la configuración del modelo Ollama.")
 model_path.write_text(model_text, encoding="utf-8")
 
-edit("caset/vision/camera.py", [
+camera_file = root / "caset/vision/camera.py"
+camera_text = camera_file.read_text(encoding="utf-8")
+if "width: int = 1280, height: int = 720" in camera_text:
+    edit("caset/vision/camera.py", [
     ('def __init__(self, camera_index: int = 0, width: int = 1280, height: int = 720):',
      'def __init__(self, camera_index: int = 0, width: int = 640, height: int = 480):'),
     ('        self.width, self.height = width, height\n',
@@ -63,6 +66,20 @@ edit("caset/vision/camera.py", [
     ('            "fps": round(self.fps, 1),\n',
      '            "fps": round(self.fps, 1),\n            "target_fps": self.target_fps,\n'),
 ])
+elif "width: int = 640, height: int = 480" in camera_text:
+    # The repository archive already uses the low-latency 640x480 capture size.
+    # Add best-effort camera driver hints if they are not present yet.
+    if "CAP_PROP_FPS" not in camera_text:
+        camera_text = camera_text.replace(
+            "        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)\\n",
+            "        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)\\n"
+            "        try:\\n            self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*\\"MJPG\\"))\\n        except Exception:\\n            pass\\n"
+            "        self.cap.set(cv2.CAP_PROP_FPS, 60)\\n"
+            "        self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)\\n"
+        )
+    camera_file.write_text(camera_text, encoding="utf-8")
+else:
+    raise SystemExit("No se reconoce la configuración de resolución de la cámara.")
 
 server_path = root / "caset/server.py"
 server = server_path.read_text(encoding="utf-8")
