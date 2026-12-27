@@ -1,4 +1,4 @@
-name: Construir CASET AI 3.3 Windows
+name: Construir CASET AI 4.0 Windows
 
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build:
-    name: Preparar, probar y compilar CASET AI 3.3
+    name: Preparar, probar y empaquetar CASET AI 4.0
     runs-on: windows-latest
     timeout-minutes: 90
     env:
@@ -23,34 +23,39 @@ jobs:
       - name: Descargar repositorio
         uses: actions/checkout@v4
 
-      - name: Extraer y localizar CASET AI 3.3
+      - name: Extraer y localizar CASET AI 4.0
         shell: pwsh
         run: |
-          $archive = Join-Path $env:GITHUB_WORKSPACE "CASET_AI_3.3_LANDMARKS_TOGGLE.zip"
-          if (!(Test-Path $archive -PathType Leaf)) { throw "No se encuentra CASET_AI_3.3_LANDMARKS_TOGGLE.zip en la raíz." }
+          $archive = Join-Path $env:GITHUB_WORKSPACE "CASET_AI_4.0.zip"
+          if (!(Test-Path $archive -PathType Leaf)) {
+            Get-ChildItem $env:GITHUB_WORKSPACE -File | Select-Object Name,Length
+            throw "No se encuentra CASET_AI_4.0.zip en la raíz del repositorio."
+          }
           $unpack = Join-Path $env:GITHUB_WORKSPACE "unpacked"
           $project = Join-Path $env:GITHUB_WORKSPACE "project"
           if (Test-Path $unpack) { Remove-Item $unpack -Recurse -Force }
           if (Test-Path $project) { Remove-Item $project -Recurse -Force }
           New-Item -ItemType Directory -Path $unpack | Out-Null
           Expand-Archive -LiteralPath $archive -DestinationPath $unpack -Force
-          Write-Host "Contenido del ZIP:"
-          Get-ChildItem $unpack -Recurse -File | Select-Object -First 100 -ExpandProperty FullName
+          Write-Host "Archivos extraídos:"
+          Get-ChildItem $unpack -Recurse -File | Select-Object -First 120 -ExpandProperty FullName
           $entry = Get-ChildItem $unpack -Filter "main.py" -File -Recurse | Select-Object -First 1
-          if (!$entry) { throw "El ZIP no contiene main.py; no puedo compilar un ejecutable de forma segura." }
+          if (!$entry) {
+            $entry = Get-ChildItem $unpack -Filter "app.py" -File -Recurse | Select-Object -First 1
+          }
+          if (!$entry) { throw "No se encuentra main.py ni app.py dentro del ZIP. Revisa la estructura del proyecto." }
           $source = $entry.Directory.FullName
-          Copy-Item $source $project -Recurse
-          $required = @("main.py", "requirements.txt")
-          foreach ($file in $required) {
-            if (!(Test-Path (Join-Path $project $file) -PathType Leaf)) { throw "Falta el archivo requerido: $file" }
+          Copy-Item (Join-Path $source "*") $project -Recurse -Force
+          if (!(Test-Path (Join-Path $project "requirements.txt") -PathType Leaf)) {
+            $req = Get-ChildItem $unpack -Filter "requirements.txt" -File -Recurse | Select-Object -First 1
+            if ($req) { Copy-Item $req.FullName (Join-Path $project "requirements.txt") -Force }
           }
-          Write-Host "Proyecto seleccionado: $source"
-          if (Test-Path (Join-Path $project "caset/ai/local_model.py")) {
-            $modelFile = Join-Path $project "caset/ai/local_model.py"
-            $modelText = Get-Content $modelFile -Raw
-            $modelText = $modelText.Replace('qwen3.5:0.8b','qwen2.5:3b')
-            Set-Content -Path $modelFile -Value $modelText -Encoding utf8
+          if (!(Test-Path (Join-Path $project "requirements.txt") -PathType Leaf)) {
+            throw "El ZIP no contiene requirements.txt junto al punto de entrada ni en otra carpeta."
           }
+          Write-Host "Punto de entrada: $($entry.Name)"
+          Write-Host "Carpeta fuente: $source"
+          "CASET_ENTRY=$($entry.Name)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Instalar Python 3.11 x64
         uses: actions/setup-python@v5
@@ -86,10 +91,10 @@ jobs:
             python -m pytest -q
             if ($LASTEXITCODE -ne 0) { throw "Las pruebas han fallado." }
           } else {
-            Write-Host "El proyecto no incluye carpeta tests; se omiten pruebas automatizadas."
+            Write-Host "No hay carpeta tests; no se inventan pruebas."
           }
 
-      - name: Compilar CASET AI 3.3
+      - name: Compilar CASET AI 4.0
         working-directory: project
         shell: pwsh
         run: |
@@ -98,26 +103,51 @@ jobs:
           Get-ChildItem -Path . -Filter "*.spec" -File | Remove-Item -Force
           $args = @("--clean","--noconfirm","--onedir","--name","CASET_AI","--collect-all","cv2","--collect-all","mediapipe","--hidden-import","mediapipe","--hidden-import","cv2")
           if (Test-Path "web") { $args += @("--add-data","web;web") }
+          if (Test-Path "models") { $args += @("--add-data","models;models") }
+          if (Test-Path "data") { $args += @("--add-data","data;data") }
           if (Test-Path "caset") { $args += @("--collect-submodules","caset") }
           if (Test-Path "torch") { $args += @("--collect-all","torch") }
-          $args += "main.py"
+          $args += $env:CASET_ENTRY
           python -m PyInstaller @args
           if ($LASTEXITCODE -ne 0) { throw "PyInstaller terminó con error $LASTEXITCODE" }
 
-      - name: Verificar ejecutable
+      - name: Preparar archivos de inicio e instalación
         working-directory: project
         shell: pwsh
         run: |
-          if (!(Test-Path "dist/CASET_AI/CASET_AI.exe" -PathType Leaf)) { throw "No se ha generado CASET_AI.exe" }
-          $size = (Get-Item "dist/CASET_AI/CASET_AI.exe").Length
-          if ($size -lt 100000) { throw "El ejecutable generado parece incompleto ($size bytes)." }
-          Write-Host "CASET_AI.exe generado: $size bytes"
-          Get-ChildItem "dist/CASET_AI" | Select-Object Name,Length
+          $out = Join-Path (Get-Location) "dist/CASET_AI"
+          if (!(Test-Path $out)) { throw "No existe la carpeta de salida de PyInstaller." }
+          @'
+          @echo off
+          cd /d "%~dp0"
+          start "" "CASET_AI.exe"
+          '@ | Set-Content (Join-Path $out "INICIAR_CASET.bat") -Encoding ascii
+          @'
+          CASET AI 4.0 - WINDOWS
+          1. Extrae toda la carpeta CASET_AI en una ubicación permanente.
+          2. Ejecuta INICIAR_CASET.bat o CASET_AI.exe.
+          3. No muevas CASET_AI.exe fuera de esta carpeta.
+          4. Para usar el asistente local, instala Ollama por separado y descarga qwen2.5:3b.
+          5. Abre Ollama antes de iniciar el chat de CASET.
+          La cámara y el rendimiento dependen del hardware y de los permisos de Windows.
+          Los FPS del vídeo y del análisis pueden ser distintos.
+          '@ | Set-Content (Join-Path $out "LEEME_INSTALACION.txt") -Encoding utf8
 
-      - name: Publicar CASET AI 3.3 para Windows
+      - name: Verificar paquete
+        working-directory: project
+        shell: pwsh
+        run: |
+          $exe = "dist/CASET_AI/CASET_AI.exe"
+          if (!(Test-Path $exe -PathType Leaf)) { throw "No se ha generado CASET_AI.exe" }
+          $size = (Get-Item $exe).Length
+          if ($size -lt 100000) { throw "El ejecutable parece incompleto ($size bytes)." }
+          if (!(Test-Path "dist/CASET_AI/INICIAR_CASET.bat")) { throw "Falta el lanzador." }
+          Write-Host "Ejecutable generado: $size bytes"
+
+      - name: Publicar CASET AI 4.0 para Windows
         uses: actions/upload-artifact@v4
         with:
-          name: CASET-AI-WINDOWS-3.3-LANDMARKS-TOGGLE
+          name: CASET-AI-WINDOWS-4.0-INSTALACION
           path: project/dist/CASET_AI/
           if-no-files-found: error
           retention-days: 14
